@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Triage Swipe: Duty vs. Advice</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: #0f172a; /* slate-900 */
+            color: #f8fafc;
+            touch-action: none; /* Prevent scroll while swiping */
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        .font-display {
+            font-family: 'Space Grotesk', sans-serif;
+        }
+
+        /* --- STREAMING_CHUNK: Deck & Card Mechanics --- */
+        #card-deck {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            perspective: 1000px;
+        }
+
+        .swipe-card {
+            position: absolute;
+            width: 85%;
+            max-width: 340px;
+            aspect-ratio: 3/4;
+            background: white;
+            border-radius: 24px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+            text-align: center;
+            cursor: grab;
+            user-select: none;
+            will-change: transform;
+            transform-origin: 50% 100%;
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            /* Initial stack appearance */
+            transform: translateY(0) scale(1) rotate(0);
+        }
+
+        .swipe-card:active {
+            cursor: grabbing;
+        }
+
+        .swipe-card.dragging {
+            transition: none; /* Disable transition while actively dragging */
+        }
+
+        /* Stack visual depth */
+        .card-behind-1 {
+            transform: translateY(-15px) scale(0.95);
+            opacity: 0.8;
+            pointer-events: none;
+            box-shadow: none;
+            background: #e2e8f0;
+        }
+        .card-behind-2 {
+            transform: translateY(-30px) scale(0.9);
+            opacity: 0.5;
+            pointer-events: none;
+            box-shadow: none;
+            background: #cbd5e1;
+        }
+
+        /* Swipe Animations */
+        @keyframes swipeOutLeft {
+            to { transform: translate(-150vw, -100px) rotate(-30deg); opacity: 0; }
+        }
+        @keyframes swipeOutRight {
+            to { transform: translate(150vw, -100px) rotate(30deg); opacity: 0; }
+        }
+        
+        .animate-swipe-left { animation: swipeOutLeft 0.5s forwards ease-in; pointer-events: none; }
+        .animate-swipe-right { animation: swipeOutRight 0.5s forwards ease-in; pointer-events: none; }
+
+        /* Error Shake Animation */
+        @keyframes shakeError {
+            0%, 100% { transform: translateX(0) rotate(0); }
+            20% { transform: translateX(-15px) rotate(-5deg); box-shadow: 0 0 0 4px #ef4444; }
+            40% { transform: translateX(15px) rotate(5deg); box-shadow: 0 0 0 4px #ef4444; }
+            60% { transform: translateX(-15px) rotate(-5deg); box-shadow: 0 0 0 4px #ef4444; }
+            80% { transform: translateX(15px) rotate(5deg); box-shadow: 0 0 0 4px #ef4444; }
+        }
+        .shake-error {
+            animation: shakeError 0.5s ease-in-out;
+        }
+
+        /* Indicator overlays (Stamps) */
+        .swipe-stamp {
+            position: absolute;
+            top: 20px;
+            padding: 5px 10px;
+            border: 4px solid;
+            border-radius: 10px;
+            font-size: 2rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            opacity: 0;
+            z-index: 10;
+        }
+        .stamp-advice { left: 20px; color: #3b82f6; border-color: #3b82f6; transform: rotate(-15deg); }
+        .stamp-duty { right: 20px; color: #f97316; border-color: #f97316; transform: rotate(15deg); } /* amber-500 */
+
+        /* Pulse effects for background targets */
+        .target-zone {
+            transition: background-color 0.2s, transform 0.2s;
+        }
+        .zone-active-advice { background-color: rgba(59, 130, 246, 0.2); transform: scale(1.05); }
+        .zone-active-duty { background-color: rgba(249, 115, 22, 0.2); transform: scale(1.05); }
+
+        /* Text Highlighting for Errors */
+        .highlight-marker {
+            background-color: #fef08a; /* yellow-200 */
+            color: #b45309; /* amber-700 */
+            padding: 0 4px;
+            border-radius: 4px;
+            font-weight: 800;
+            transition: all 0.3s ease;
+        }
+
+        .sentence-blank {
+            display: inline-block;
+            min-width: 60px;
+            border-bottom: 3px solid #94a3b8;
+            margin: 0 4px;
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- Header -->
+    <header class="p-4 sm:p-6 flex justify-between items-center z-10 shrink-0">
+        <div class="flex items-center gap-2 text-rose-400">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
+            <h1 class="font-display font-bold text-xl tracking-wide">Triage Swipe</h1>
+        </div>
+        <div class="bg-slate-800 text-rose-400 px-3 py-1 rounded-full border border-slate-700 font-bold text-sm" id="progress-tracker">
+            1 / 10
+        </div>
+    </header>
+
+    <!-- Main Game Area -->
+    <main class="flex-1 w-full flex flex-col relative overflow-hidden">
+        
+        <!-- Background Target Zones (Visual Guides) -->
+        <div class="absolute inset-0 flex pointer-events-none z-0">
+            <div id="zone-advice" class="flex-1 flex items-center justify-start p-4 opacity-50 target-zone">
+                <div class="text-blue-500 font-display font-bold text-2xl -rotate-90 origin-left hidden sm:block tracking-widest">ADVICE (SHOULD)</div>
+            </div>
+            <div id="zone-duty" class="flex-1 flex items-center justify-end p-4 opacity-50 target-zone">
+                <div class="text-amber-500 font-display font-bold text-2xl rotate-90 origin-right hidden sm:block tracking-widest">DUTY (HAVE TO)</div>
+            </div>
+        </div>
+
+        <!-- The Deck -->
+        <div id="card-deck" class="z-10">
+            <!-- Cards injected by JS -->
+        </div>
+
+        <!-- Bottom Controls / Hints -->
+        <div class="h-24 sm:h-32 shrink-0 flex items-center justify-center gap-8 px-4 z-20 pb-safe">
+            <div class="flex flex-col items-center">
+                <button id="btn-advice" class="w-14 h-14 rounded-full bg-slate-800 border-2 border-blue-500 text-blue-500 flex items-center justify-center shadow-lg active:scale-95 transition-transform" aria-label="Swipe Left">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                </button>
+                <span class="text-xs font-bold text-blue-400 mt-2 uppercase tracking-wider">Advice</span>
+            </div>
+            
+            <div class="flex flex-col items-center">
+                <button id="btn-duty" class="w-14 h-14 rounded-full bg-slate-800 border-2 border-amber-500 text-amber-500 flex items-center justify-center shadow-lg active:scale-95 transition-transform" aria-label="Swipe Right">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                </button>
+                <span class="text-xs font-bold text-amber-400 mt-2 uppercase tracking-wider">Duty</span>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Completion Modal -->
+    <div id="end-modal" class="fixed inset-0 bg-slate-900/90 backdrop-blur-sm z-50 hidden flex-col items-center justify-center p-6">
+        <div class="bg-slate-800 border-2 border-rose-500 rounded-3xl p-8 max-w-sm w-full text-center shadow-[0_0_30px_rgba(244,63,94,0.2)] transform scale-95 transition-transform duration-300" id="modal-content">
+            <div class="text-6xl mb-4">🏥</div>
+            <h2 class="font-display text-2xl font-bold text-white mb-2">Triage Complete!</h2>
+            <p class="text-slate-400 mb-8 font-medium">You successfully categorized medical obligations versus health recommendations.</p>
+            <button onclick="location.reload()" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-4 rounded-xl transition-colors shadow-lg shadow-rose-600/30 text-lg active:translate-y-1 active:shadow-none uppercase tracking-widest">
+                Start Next Shift
+            </button>
+        </div>
+    </div>
+
+    <!-- --- STREAMING_CHUNK: Setup and Data --- -->
+    <script>
+        // Game Data (Derived from Unit 4: Lesson B & Lesson C)
+        const cardData = [
+            { setup: "Elian hurt his leg.", sentence: "He ________ get an X-ray.", type: "duty", emoji: "🤕", answer: "has to" },
+            { setup: "Kathy and Tom have asthma.", sentence: "They ________ take their medicine.", type: "duty", emoji: "😮‍💨", answer: "have to" },
+            { setup: "Alan doesn't feel well.", sentence: "He ________ drink lots of water.", type: "advice", emoji: "🚰", answer: "should" },
+            { setup: "You're working outside. It's very hot.", sentence: "You ________ stay in the shade.", type: "advice", emoji: "🥵", answer: "should" },
+            { setup: "She burned her hand.", sentence: "She ________ see a doctor.", type: "duty", emoji: "🔥", answer: "has to" },
+            { setup: "Nick and Tony had an accident at work.", sentence: "They ________ fill out an accident report.", type: "duty", emoji: "📋", answer: "have to" },
+            { setup: "Ken's eyes hurt.", sentence: "He ________ rest.", type: "advice", emoji: "👁️", answer: "should" },
+            { setup: "Uncle Pete has a bottle of medicine.", sentence: "He ________ keep it away from children.", type: "duty", emoji: "💊", answer: "has to" },
+            { setup: "Mia has a headache.", sentence: "She ________ take some aspirin.", type: "advice", emoji: "🤕", answer: "should" },
+            { setup: "Here's your prescription.", sentence: "You ________ keep this medicine in the refrigerator.", type: "duty", emoji: "❄️", answer: "have to" }
+        ];
+
+        let deck = [];
+        let currentIndex = 0;
+        let isAnimating = false;
+
+        // DOM Elements
+        const deckContainer = document.getElementById('card-deck');
+        const progressTracker = document.getElementById('progress-tracker');
+        const zoneAdvice = document.getElementById('zone-advice');
+        const zoneDuty = document.getElementById('zone-duty');
+        const btnAdvice = document.getElementById('btn-advice');
+        const btnDuty = document.getElementById('btn-duty');
+
+        // Web Audio API
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playSwipeSound(isDuty) {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.type = 'sine';
+            if (isDuty) {
+                osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.1);
+            } else {
+                osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(400, audioCtx.currentTime + 0.1);
+            }
+            
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.5, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+            
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.15);
+        }
+
+        function playErrorSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        // --- STREAMING_CHUNK: Card Rendering and Gestures ---
+
+        function initGame() {
+            // Shuffle
+            deck = [...cardData].sort(() => Math.random() - 0.5);
+            renderDeck();
+            
+            // Button controls
+            btnAdvice.addEventListener('click', () => handleButtonSwipe('left'));
+            btnDuty.addEventListener('click', () => handleButtonSwipe('right'));
+        }
+
+        function renderDeck() {
+            deckContainer.innerHTML = '';
+            
+            // Render remaining cards from back to front
+            for (let i = deck.length - 1; i >= currentIndex; i--) {
+                const data = deck[i];
+                const card = document.createElement('div');
+                card.className = 'swipe-card text-slate-800';
+                card.id = `card-${i}`;
+                
+                // Add depth classes based on position relative to top card
+                const depth = i - currentIndex;
+                if (depth === 1) card.classList.add('card-behind-1');
+                if (depth === 2) card.classList.add('card-behind-2');
+                if (depth > 2) card.style.display = 'none'; // Hide deep cards
+
+                // Format the sentence with an HTML blank
+                const formattedSentence = data.sentence.replace('________', '<span class="sentence-blank"></span>');
+
+                // Content
+                card.innerHTML = `
+                    <div class="swipe-stamp stamp-advice">Advice</div>
+                    <div class="swipe-stamp stamp-duty">Duty</div>
+                    <div class="text-6xl mb-4">${data.emoji}</div>
+                    <p class="text-sm font-bold text-slate-400 uppercase tracking-widest mb-2">${data.setup}</p>
+                    <p class="text-xl sm:text-2xl font-bold font-display leading-snug card-text">${formattedSentence}</p>
+                `;
+
+                // Add gesture listeners ONLY to the top card
+                if (i === currentIndex) {
+                    addGestureListeners(card);
+                }
+
+                deckContainer.appendChild(card);
+            }
+            
+            updateProgress();
+        }
+
+        function addGestureListeners(card) {
+            let startX = 0, currentX = 0, startY = 0, currentY = 0;
+            let isDragging = false;
+            const threshold = 100; // px needed to commit swipe
+
+            const onTouchStart = (e) => {
+                if (isAnimating) return;
+                isDragging = true;
+                const touch = e.touches ? e.touches[0] : e;
+                startX = touch.clientX;
+                startY = touch.clientY;
+                card.classList.add('dragging');
+                initAudio(); // Initialize audio context on first touch
+            };
+
+            const onTouchMove = (e) => {
+                if (!isDragging || isAnimating) return;
+                e.preventDefault(); // Prevent scrolling
+                const touch = e.touches ? e.touches[0] : e;
+                currentX = touch.clientX - startX;
+                currentY = touch.clientY - startY;
+                
+                // Calculate rotation based on horizontal movement
+                const rotate = currentX * 0.05;
+                card.style.transform = `translate(${currentX}px, ${currentY}px) rotate(${rotate}deg)`;
+                
+                // Show stamps based on direction
+                const stampAdvice = card.querySelector('.stamp-advice');
+                const stampDuty = card.querySelector('.stamp-duty');
+                
+                if (currentX < 0) {
+                    stampAdvice.style.opacity = Math.min(Math.abs(currentX) / threshold, 1);
+                    stampDuty.style.opacity = 0;
+                    zoneAdvice.classList.add('zone-active-advice');
+                    zoneDuty.classList.remove('zone-active-duty');
+                } else {
+                    stampDuty.style.opacity = Math.min(Math.abs(currentX) / threshold, 1);
+                    stampAdvice.style.opacity = 0;
+                    zoneDuty.classList.add('zone-active-duty');
+                    zoneAdvice.classList.remove('zone-active-advice');
+                }
+            };
+
+            const onTouchEnd = () => {
+                if (!isDragging || isAnimating) return;
+                isDragging = false;
+                card.classList.remove('dragging');
+                
+                zoneAdvice.classList.remove('zone-active-advice');
+                zoneDuty.classList.remove('zone-active-duty');
+
+                if (currentX < -threshold) {
+                    handleSwipeDecision(card, 'advice');
+                } else if (currentX > threshold) {
+                    handleSwipeDecision(card, 'duty');
+                } else {
+                    // Snap back
+                    card.style.transform = `translateY(0) scale(1) rotate(0)`;
+                    card.querySelector('.stamp-advice').style.opacity = 0;
+                    card.querySelector('.stamp-duty').style.opacity = 0;
+                }
+                
+                currentX = 0;
+                currentY = 0;
+            };
+
+            card.addEventListener('mousedown', onTouchStart);
+            document.addEventListener('mousemove', onTouchMove);
+            document.addEventListener('mouseup', onTouchEnd);
+            
+            card.addEventListener('touchstart', onTouchStart, {passive: false});
+            document.addEventListener('touchmove', onTouchMove, {passive: false});
+            document.addEventListener('touchend', onTouchEnd);
+        }
+
+        // --- STREAMING_CHUNK: Evaluation and Resolution ---
+
+        function handleButtonSwipe(direction) {
+            if (isAnimating || currentIndex >= deck.length) return;
+            const card = document.getElementById(`card-${currentIndex}`);
+            const decision = direction === 'left' ? 'advice' : 'duty';
+            handleSwipeDecision(card, decision);
+        }
+
+        function handleSwipeDecision(card, decision) {
+            isAnimating = true;
+            const data = deck[currentIndex];
+            const isCorrect = data.type === decision;
+
+            if (isCorrect) {
+                // Success Swipe Out
+                playSwipeSound(decision === 'duty');
+                
+                // Flash green before swiping
+                card.style.transition = 'background-color 0.2s';
+                card.style.backgroundColor = '#dcfce3'; // green-100
+                card.style.borderColor = '#22c55e'; // green-500
+                
+                // Fill the blank with the correct grammar
+                const blank = card.querySelector('.sentence-blank');
+                blank.innerText = data.answer;
+                blank.style.borderBottomColor = 'transparent';
+                blank.style.color = '#16a34a'; // green-600
+
+                setTimeout(() => {
+                    if (decision === 'advice') {
+                        card.classList.add('animate-swipe-left');
+                    } else {
+                        card.classList.add('animate-swipe-right');
+                    }
+
+                    setTimeout(() => {
+                        currentIndex++;
+                        isAnimating = false;
+                        if (currentIndex < deck.length) {
+                            renderDeck();
+                        } else {
+                            showEndScreen();
+                        }
+                    }, 400); // Wait for swipe animation
+                }, 200); // Brief pause to see the green card
+                
+            } else {
+                // Error Shake and Highlight
+                playErrorSound();
+                
+                // Snap back to center immediately for the shake
+                card.style.transform = `translateY(0) scale(1) rotate(0)`;
+                card.querySelector('.stamp-advice').style.opacity = 0;
+                card.querySelector('.stamp-duty').style.opacity = 0;
+                
+                card.classList.add('shake-error');
+                
+                // Highlight the context clue in the setup text
+                const textEl = card.querySelector('p:nth-of-type(1)'); // The setup paragraph
+                if(!textEl.innerHTML.includes('highlight-marker')) {
+                    // Just highlight the whole setup sentence to draw attention back to the context
+                    textEl.innerHTML = `<span class="highlight-marker">${data.setup}</span>`;
+                }
+
+                setTimeout(() => {
+                    card.classList.remove('shake-error');
+                    isAnimating = false;
+                }, 500);
+            }
+        }
+
+        function updateProgress() {
+            progressTracker.innerText = `${Math.min(currentIndex + 1, deck.length)} / ${deck.length}`;
+        }
+
+        function showEndScreen() {
+            // Victory Chime
+            initAudio();
+            const notes = [523.25, 659.25, 783.99, 1046.50]; 
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'triangle';
+                osc.frequency.value = freq;
+                const startTime = audioCtx.currentTime + (i * 0.1);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.3, startTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.4);
+                osc.start(startTime);
+                osc.stop(startTime + 0.4);
+            });
+
+            const modal = document.getElementById('end-modal');
+            const content = document.getElementById('modal-content');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            
+            setTimeout(() => {
+                content.classList.remove('scale-95');
+                content.classList.add('scale-100');
+            }, 50);
+        }
+
+        // Boot
+        window.onload = initGame;
+
+    </script>
+</body>
+</html>
